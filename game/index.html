@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ember Yard: a three.js tactical FPS</title>
+<style>
+  /* Look plan: canvas, surface, hairline, ink, muted, one accent, team blue/red, site green. */
+  :root {
+    --canvas: #14161a;
+    --surface: #1e2228;
+    --hairline: #2c323a;
+    --ink: #e9e6df;
+    --muted: #98a0a8;
+    --accent: #f0a830;
+    --vanguard: #4da3ff;
+    --cinder: #ff5a4e;
+    --site: #7dd87d;
+    --radius-panel: 4px;
+    --radius-control: 8px;
+    --font-ui: system-ui, -apple-system, 'Segoe UI', sans-serif;
+    --font-readout: ui-monospace, 'SF Mono', Menlo, monospace;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: var(--canvas); color: var(--ink); font-family: var(--font-ui); }
+  #game, #game canvas { position: fixed; inset: 0; display: block; }
+  #hud { position: fixed; inset: 0; pointer-events: none; }
+
+  #crosshair { position: fixed; left: 50%; top: 50%; width: 22px; height: 22px; transform: translate(-50%, -50%); --gap: 4px; }
+  #crosshair i { position: absolute; background: var(--ink); opacity: .85; }
+  #crosshair i:nth-child(1) { left: 10px; top: calc(0px - var(--gap)); width: 2px; height: 7px; }
+  #crosshair i:nth-child(2) { left: 10px; bottom: calc(0px - var(--gap)); width: 2px; height: 7px; }
+  #crosshair i:nth-child(3) { top: 10px; left: calc(0px - var(--gap)); height: 2px; width: 7px; }
+  #crosshair i:nth-child(4) { top: 10px; right: calc(0px - var(--gap)); height: 2px; width: 7px; }
+
+  #hitmarker { position: fixed; left: 50%; top: 50%; width: 26px; height: 26px; transform: translate(-50%, -50%) rotate(45deg); opacity: 0; transition: opacity 90ms linear; }
+  #hitmarker.on { opacity: 1; }
+  #hitmarker.kill i { background: var(--cinder); }
+  #hitmarker i { position: absolute; background: var(--accent); }
+  #hitmarker i:nth-child(1) { left: 12px; top: 0; width: 2px; height: 8px; }
+  #hitmarker i:nth-child(2) { left: 12px; bottom: 0; width: 2px; height: 8px; }
+  #hitmarker i:nth-child(3) { top: 12px; left: 0; height: 2px; width: 8px; }
+  #hitmarker i:nth-child(4) { top: 12px; right: 0; height: 2px; width: 8px; }
+
+  #topbar { position: fixed; top: 18px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 14px; font-family: var(--font-readout); font-size: 15px; background: rgba(20,22,26,.8); border: 1px solid var(--hairline); border-radius: var(--radius-panel); padding: 8px 16px; }
+  #topbar .v { color: var(--vanguard); font-weight: 700; }
+  #topbar .c { color: var(--cinder); font-weight: 700; }
+  #timer { font-size: 20px; font-weight: 700; }
+  #timer.buy { color: var(--accent); }
+  #round { color: var(--muted); font-size: 12px; letter-spacing: .08em; }
+  #money { color: var(--accent); }
+
+  #bomb-status { position: fixed; top: 64px; left: 50%; transform: translateX(-50%); font-family: var(--font-readout); font-size: 13px; color: var(--site); text-shadow: 0 1px 4px #000; }
+  #banner { position: fixed; top: 22%; left: 50%; transform: translateX(-50%); text-align: center; }
+  #banner[hidden] { display: none; }
+  #banner-text { font-size: 34px; font-weight: 600; letter-spacing: -.01em; text-shadow: 0 2px 12px #000; }
+  #banner-sub { font-size: 15px; color: var(--muted); text-shadow: 0 1px 6px #000; }
+
+  #killfeed { position: fixed; top: 18px; right: 20px; display: grid; gap: 4px; font-family: var(--font-readout); font-size: 12px; text-align: right; }
+  .feed-row { background: rgba(20,22,26,.8); border: 1px solid var(--hairline); border-radius: 3px; padding: 3px 8px; }
+  .feed-row.v { border-left: 3px solid var(--vanguard); }
+  .feed-row.c { border-left: 3px solid var(--cinder); }
+
+  #minimap { position: fixed; left: 20px; top: 18px; border: 1px solid var(--hairline); border-radius: var(--radius-panel); background: rgba(20,22,26,.8); }
+
+  #health { position: fixed; left: 32px; bottom: 24px; width: 220px; }
+  #health-num { font-family: var(--font-readout); font-size: 26px; margin-bottom: 4px; }
+  #health-bar { height: 8px; background: var(--hairline); border-radius: 4px; overflow: hidden; }
+  #health-fill { height: 100%; width: 100%; background: var(--site); transition: width 120ms linear; }
+  #health-fill.low { background: var(--cinder); }
+  #weapon-name { font-size: 12px; color: var(--muted); margin-top: 6px; font-family: var(--font-readout); }
+
+  #ammo { position: fixed; right: 32px; bottom: 24px; display: flex; align-items: baseline; gap: 8px; font-family: var(--font-readout); font-size: 56px; line-height: 1; letter-spacing: -0.03em; color: var(--ink); }
+  #ammo.empty #ammo-mag { color: var(--accent); }
+  #ammo-reserve { font-size: 16px; color: var(--muted); }
+
+  #plant-bar { position: fixed; left: 50%; top: 58%; transform: translateX(-50%); width: 220px; height: 8px; background: var(--hairline); border-radius: 4px; overflow: hidden; }
+  #plant-bar[hidden] { display: none; }
+  #plant-fill { height: 100%; width: 0; background: var(--accent); }
+  #damage { position: fixed; inset: 0; pointer-events: none; opacity: 0; background: radial-gradient(ellipse at center, transparent 55%, rgba(255,90,78,.45) 100%); transition: opacity 120ms linear; }
+  #damage.on { opacity: 1; }
+
+  #buy { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(460px, 92%); background: var(--surface); border: 1px solid var(--hairline); border-radius: var(--radius-panel); padding: 20px 24px; pointer-events: none; }
+  #buy[hidden] { display: none; }
+  #buy h2 { margin: 0 0 4px; font-size: 20px; }
+  #buy-money { color: var(--accent); font-family: var(--font-readout); font-size: 13px; margin-bottom: 12px; }
+  #buy ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; font-size: 14px; }
+  #buy li { display: flex; justify-content: space-between; gap: 12px; border-bottom: 1px solid var(--hairline); padding-bottom: 6px; }
+  #buy li b { font-family: var(--font-readout); color: var(--accent); font-weight: 500; }
+  #buy kbd { font-family: var(--font-readout); border: 1px solid var(--hairline); border-radius: 3px; padding: 1px 6px; margin-right: 8px; }
+
+  .overlay { position: fixed; inset: 0; display: grid; place-items: center; padding: 24px; background: color-mix(in srgb, var(--canvas) 86%, transparent); }
+  .overlay[hidden] { display: none; }
+  .panel { width: min(460px, 100%); padding: 32px; background: var(--surface); border: 1px solid var(--hairline); border-radius: var(--radius-panel); }
+  .panel h1 { margin: 0 0 8px; font-size: 32px; line-height: 1.15; font-weight: 500; letter-spacing: -0.02em; }
+  .panel p { margin: 0 0 24px; font-size: 16px; line-height: 1.5; color: var(--muted); }
+  #play { font: inherit; font-weight: 500; padding: 12px 16px; border: 1px solid var(--accent); border-radius: var(--radius-control); background: var(--accent); color: var(--canvas); cursor: pointer; }
+  #play:hover { background: var(--ink); border-color: var(--ink); }
+  .keys { margin: 24px 0 0; padding: 0; list-style: none; display: grid; gap: 8px; font-size: 14px; color: var(--muted); }
+  .keys li { display: flex; align-items: center; gap: 8px; }
+  .keys kbd { min-width: 24px; padding: 2px 6px; border: 1px solid var(--hairline); border-radius: var(--radius-panel); font-family: var(--font-readout); font-size: 12px; color: var(--ink); text-align: center; }
+</style>
+</head>
+<body>
+<div id="game"></div>
+
+<div id="hud" aria-hidden="true">
+  <div id="crosshair"><i></i><i></i><i></i><i></i></div>
+  <div id="hitmarker"><i></i><i></i><i></i><i></i></div>
+  <div id="damage"></div>
+  <div id="topbar"><span id="round">ROUND 1</span><span class="v">VANGUARD <b id="score-v">0</b></span><span id="timer">0:12</span><span class="c"><b id="score-c">0</b> CINDER</span><span id="money">$800</span></div>
+  <div id="bomb-status"></div>
+  <div id="banner" hidden><div id="banner-text"></div><div id="banner-sub"></div></div>
+  <div id="killfeed"></div>
+  <canvas id="minimap" width="168" height="126"></canvas>
+  <div id="health"><div id="health-num">100</div><div id="health-bar"><div id="health-fill"></div></div><div id="weapon-name">AR-77 Rifle</div></div>
+  <div id="ammo"><span id="ammo-mag">30</span><span id="ammo-reserve">/ 90</span></div>
+  <div id="plant-bar" hidden><div id="plant-fill"></div></div>
+  <div id="buy" hidden>
+    <h2>Buy menu</h2>
+    <div id="buy-money">$800</div>
+    <ul>
+      <li><span><kbd>1</kbd>VK-9 SMG</span><b>$1,500</b></li>
+      <li><span><kbd>2</kbd>AR-77 Rifle</span><b>$2,700</b></li>
+      <li><span><kbd>3</kbd>LM-12 Breacher</span><b>$2,100</b></li>
+      <li><span><kbd>4</kbd>SR-88 Longshot</span><b>$4,750</b></li>
+      <li><span><kbd>5</kbd>HE grenade</span><b>$300</b></li>
+      <li><span><kbd>6</kbd>Kevlar vest</span><b>$650</b></li>
+    </ul>
+  </div>
+</div>
+
+<div id="overlay" class="overlay">
+  <section class="panel" role="dialog" aria-modal="true" aria-labelledby="overlay-title">
+    <h1 id="overlay-title">Ember Yard</h1>
+    <p id="overlay-copy">Vanguard vs Cinder, first to 5 rounds. Plant the charge at A or B, or eliminate the other team.</p>
+    <button id="play" type="button">Click to play</button>
+    <ul class="keys">
+      <li><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> Move</li>
+      <li><kbd>Mouse</kbd> Look</li>
+      <li><kbd>Click</kbd> Fire &nbsp; <kbd>R</kbd> Reload &nbsp; <kbd>Q</kbd> Sidearm</li>
+      <li><kbd>B</kbd> Buy menu &nbsp; <kbd>E</kbd> Plant / defuse &nbsp; <kbd>G</kbd> Grenade</li>
+      <li><kbd>Ctrl</kbd> Crouch &nbsp; <kbd>Space</kbd> Jump</li>
+    </ul>
+  </section>
+</div>
+
+<script type="importmap">
+{
+  "imports": {
+    "three": "./vendor/three/three.module.min.js"
+  }
+}
+</script>
+<script type="module" src="./src/main.js"></script>
+</body>
+</html>
